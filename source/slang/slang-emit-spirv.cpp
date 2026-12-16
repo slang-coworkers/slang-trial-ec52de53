@@ -10615,7 +10615,8 @@ struct SPIRVEmitContext : public SourceEmitterBase, public SPIRVEmitSharedContex
             }
 
             // A pointer's contents are the precise value, so follow the values written
-            // into it. Stores may target the pointer directly, or a sub-address derived
+            // into it. Stores may target the pointer directly, either whole or through a
+            // swizzle (`value.xy = ...` lowers to a `swizzledStore`), or a sub-address derived
             // from it (`value.x` / `arr[i]` lower to a store through a `getElementPtr` /
             // `fieldAddress`), so also enqueue those derived pointers -- each is itself a
             // pointer and gets the same treatment, so a store behind any depth of
@@ -10629,6 +10630,11 @@ struct SPIRVEmitContext : public SourceEmitterBase, public SPIRVEmitSharedContex
                     {
                         if (store->getPtr() == inst)
                             enqueue(store->getVal());
+                    }
+                    else if (auto swizzledStore = as<IRSwizzledStore>(user))
+                    {
+                        if (swizzledStore->getDest() == inst)
+                            enqueue(swizzledStore->getSource());
                     }
                     else if (
                         as<IRPtrTypeBase>(user->getDataType()) && user->getOperandCount() > 0 &&
