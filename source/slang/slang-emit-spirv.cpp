@@ -10567,15 +10567,24 @@ struct SPIRVEmitContext : public SourceEmitterBase, public SPIRVEmitSharedContex
                 workList.add(inst);
         };
 
-        // Seed from every `precise`-decorated value inside a function body, then walk backward
-        // to a fixpoint. Propagation stays within a function: a value computed in a callee is
-        // reached only if that callee is inlined before emit. Making a called function's body
-        // precise for one precise call site -- without penalizing its other, non-precise
-        // callers -- would require specializing the callee, which is out of scope here. (A
-        // `precise` global variable is likewise not covered: by the time the SPIR-V emitter
-        // runs, its decoration is no longer reachable from the module's global insts.)
+        // Seed from every `precise`-decorated value inside a function body, and from every
+        // `precise` global variable or parameter, then walk backward to a fixpoint. A
+        // `precise` global is seeded like a `precise` local variable: the walk follows the
+        // values stored into it. That covers a `groupshared precise` variable as well as the
+        // global varying that entry-point legalization creates for a `precise` output, such
+        // as `out precise float4 pos : SV_Position`. (A `static precise` global is not
+        // covered when its stores are forwarded to its loads and the variable is deleted
+        // before emit, because its decoration goes with it.) Propagation does not cross a
+        // call: a value computed in a callee is reached only if that callee is inlined before
+        // emit. Making a called function's body precise for one precise call site -- without
+        // penalizing its other, non-precise callers -- would require specializing the callee,
+        // which is out of scope here.
         for (auto globalInst : m_irModule->getGlobalInsts())
         {
+            if ((as<IRGlobalVar>(globalInst) || as<IRGlobalParam>(globalInst)) &&
+                globalInst->findDecoration<IRPreciseDecoration>())
+                enqueue(globalInst);
+
             auto func = as<IRGlobalValueWithCode>(globalInst);
             if (!func)
                 continue;
