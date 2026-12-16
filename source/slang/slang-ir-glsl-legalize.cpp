@@ -436,6 +436,21 @@ struct OuterParamInfoLink
     }
 };
 
+// Return true if `precise` qualifies any declaration on the access chain to a leaf varying:
+// the entry-point parameter itself, or any struct field that encloses the leaf. Unlike an
+// interpolation mode, where the innermost declaration wins, `precise` on an outer declaration
+// applies to every leaf inside it.
+//
+static bool isAccessChainPrecise(OuterParamInfoLink* outerParamInfo)
+{
+    for (; outerParamInfo; outerParamInfo = outerParamInfo->next)
+    {
+        if (outerParamInfo->getDecorationParent()->findDecoration<IRPreciseDecoration>())
+            return true;
+    }
+    return false;
+}
+
 GLSLSystemValueInfo* getGLSLSystemValueInfo(
     GLSLLegalizationContext* context,
     CodeGenContext* codeGenContext,
@@ -1718,6 +1733,10 @@ ScalarizedVal createSimpleGLSLGlobalVarying(
     //
     ScalarizedVal legalizedParamVal;
 
+    // The global-scope variable that `legalizedParamVal` reads and writes, either fresh
+    // or shared with other user-declared parameters of the same system value.
+    IRInst* legalizedGlobalParam = nullptr;
+
     // For a handful of system-value semantics (notably `SV_ClipDistance` and `SV_Coverage`)
     // the Slang language allows them to be declared as non-array system values (that might allow
     // for multiple parameters using the same semantic name with different semantic indices,
@@ -1841,6 +1860,7 @@ ScalarizedVal createSimpleGLSLGlobalVarying(
         // varying parameters with the same system-value semantic.
         //
         sharedGlobalArrayInfoForSystemValue->addIndex(systemValueInfo->arrayIndex);
+        legalizedGlobalParam = sharedGlobalArrayInfoForSystemValue->globalParam;
 
         // We need to package up a `ScalarizedVal` to represent this shader parameter.
         // The global parameter that was allocated above is already a pointer to an
@@ -1880,6 +1900,7 @@ ScalarizedVal createSimpleGLSLGlobalVarying(
         moveValueBefore(legalizedParamPtr, builder->getFunc());
 
         legalizedParamVal = ScalarizedVal::address(legalizedParamPtr);
+        legalizedGlobalParam = legalizedParamPtr;
 
         if (!systemValueInfo && nameHintSB.getLength())
         {
@@ -1899,6 +1920,23 @@ ScalarizedVal createSimpleGLSLGlobalVarying(
             outerParamInfo,
             systemValueInfo);
     }
+
+    // A varying output is now the global varying, so it must carry the `precise` qualifier
+    // of the user's declaration: the SPIR-V emitter decorates with `NoContraction` the
+    // arithmetic stored into a `precise` variable, and the GLSL emitter prints the qualifier
+    // on a user-defined output. Consider:
+    //
+    //     struct VSOut { precise float4 pos : SV_Position; float4 color : COLOR; };
+    //     VSOut main(...) { ... }
+    //
+    // The returned `VSOut` becomes one global per field, and only the `gl_Position` global
+    // that holds `pos` is `precise`. A shared system-value array is `precise` as soon as
+    // any of the user's parameters mapped into it is. An input is not decorated, because
+    // `precise` constrains how the shader computes a value, and the shader computes only
+    // its outputs.
+    //
+    if (kind == LayoutResourceKind::VaryingOutput && isAccessChainPrecise(outerParamInfo))
+        builder->addSimpleDecoration<IRPreciseDecoration>(legalizedGlobalParam);
 
     // At this point we've created the `legalizedParamVal` that will
     // represent this particular leaf user-declared parameter. The
