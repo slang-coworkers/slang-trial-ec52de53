@@ -425,6 +425,15 @@ struct OuterParamInfoLink
 {
     IRInst* outerParam;
     OuterParamInfoLink* next;
+
+    // Return the inst that carries the user's modifiers for this link: the key of a struct
+    // field, or the parameter or entry point itself.
+    IRInst* getDecorationParent() const
+    {
+        if (auto field = as<IRStructField>(outerParam))
+            return field->getKey();
+        return outerParam;
+    }
 };
 
 GLSLSystemValueInfo* getGLSLSystemValueInfo(
@@ -933,11 +942,8 @@ GLSLSystemValueInfo* getGLSLSystemValueInfo(
         // Search for nointerpolation keyword to use no-perspective variant of BaryCoord
         for (auto paramInfo = outerParamInfo; paramInfo; paramInfo = paramInfo->next)
         {
-            auto outerParam = paramInfo->outerParam;
-            auto decorParent = outerParam;
-            if (auto field = as<IRStructField>(decorParent))
-                decorParent = field->getKey();
-            auto interpolation = decorParent->findDecoration<IRInterpolationModeDecoration>();
+            auto interpolation =
+                paramInfo->getDecorationParent()->findDecoration<IRInterpolationModeDecoration>();
             if (!interpolation || interpolation->getMode() != IRInterpolationMode::NoPerspective)
                 continue;
             name = "gl_BaryCoordNoPerspEXT";
@@ -1051,12 +1057,8 @@ void createVarLayoutForLegalizedGlobalParam(
     // on a parameter of the struct type.
     for (; outerParamInfo; outerParamInfo = outerParamInfo->next)
     {
-        auto paramInfo = outerParamInfo->outerParam;
-        auto decorParent = paramInfo;
-        if (auto field = as<IRStructField>(decorParent))
-            decorParent = field->getKey();
-        if (auto interpolationModeDecor =
-                decorParent->findDecoration<IRInterpolationModeDecoration>())
+        if (auto interpolationModeDecor = outerParamInfo->getDecorationParent()
+                                              ->findDecoration<IRInterpolationModeDecoration>())
         {
             builder->addInterpolationModeDecoration(globalParam, interpolationModeDecor->getMode());
             break;
